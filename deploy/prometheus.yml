@@ -1,0 +1,11 @@
+# Prometheus scrape config for the Network Monitoring Dashboard.
+# Replace the target with an address of the machine running `python -m netmon` that the container can reach.
+# On Docker Desktop (Windows/macOS) use host.docker.internal; the monitor must listen on an interface the
+# container can reach (do NOT expose it to untrusted networks: there is no authentication).
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: netmon
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["${NETMON_TARGET}"]

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network Monitoring Dashboard</title>
+<style>
+:root{--bg:#f4f6f9;--panel:#fff;--ink:#1b2430;--mute:#5b6778;--line:#dde3ea;--accent:#1f6feb;--up:#2f855a;--down:#b42318;--deg:#b7791f;--idle:#8b98a9}
+@media (prefers-color-scheme:dark){:root{--bg:#0e141b;--panel:#161e28;--ink:#e6edf3;--mute:#8b98a9;--line:#27313e;--accent:#58a6ff;--up:#56d364;--down:#ff7b72;--deg:#e3b341;--idle:#6b7788}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,Segoe UI,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0}h2{font-size:13px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
+main{padding:16px 20px;max-width:1400px;margin:auto;display:grid;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;min-width:0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}.kpi{border:1px solid var(--line);border-radius:8px;padding:10px}.kpi b{display:block;font-size:24px}
+button,select,input{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:disabled{opacity:.5}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.note{font-size:12px;color:var(--mute)}
+.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+th{font-size:12px;color:var(--mute)}tr.row{cursor:pointer}tr.row:hover,tr.sel{background:rgba(127,127,127,.1)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--idle)}.up .dot{background:var(--up)}.down .dot{background:var(--down)}.degraded .dot{background:var(--deg)}
+.pill{font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line)}
+svg.spark{width:120px;height:26px}svg.big{width:100%;height:190px}
+.grid2{display:grid;gap:16px;grid-template-columns:2fr 1fr}@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+.empty,.err{padding:16px;text-align:center;color:var(--mute)}.err{color:var(--down)}
+form.add{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:8px}
+.alert{border-left:3px solid var(--down);padding:4px 10px;margin:6px 0}.alert.resolved{border-color:var(--up);opacity:.7}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Network Monitoring Dashboard <span class="pill" id="scope">scope</span></h1>
+  <div class="note">Active ICMP/TCP checks of devices you are authorised to monitor. All values come from real probes; no data is simulated.</div></div>
+  <div class="bar"><span class="note" id="last"></span><label class="note" for="win">Window</label>
+    <select id="win"><option value="15">15 min</option><option value="60" selected>1 hour</option><option value="1440">24 hours</option></select>
+    <button class="primary" id="run">Check all now</button><a href="#" id="rep" class="note">Health report (.md)</a></div>
+</header>
+<main>
+  <section class="panel" aria-label="Summary"><div class="kpis" id="kpis"></div></section>
+  <section class="grid2">
+    <div class="panel"><h2>Devices</h2><div class="tablewrap"><table><thead><tr><th>Status</th><th>Name</th><th>Host</th><th>Check</th><th>Latency</th><th>Trend</th><th>Avail.</th><th></th></tr></thead><tbody id="devs"></tbody></table></div><div id="devmsg"></div></div>
+    <div class="panel"><h2>Alerts</h2><div id="alerts"></div></div>
+  </section>
+  <section class="panel" id="detail" hidden><h2 id="dtitle">Latency history</h2><div id="chart"></div><div class="note" id="dstats"></div>
+    <div class="bar" id="dctl"></div></section>
+  <section class="panel"><h2>Add device (authorised targets only)</h2>
+    <form class="add" id="addf"><input name="name" placeholder="name" required maxlength="64" aria-label="Name"><input name="host" placeholder="IP or hostname" required aria-label="Host">
+      <select name="check_type" aria-label="Check type"><option value="icmp">icmp</option><option value="tcp">tcp</option></select><input name="port" type="number" min="1" max="65535" placeholder="port (tcp)" aria-label="Port">
+      <select name="category" id="cat" aria-label="Category"></select><input name="latency_warn_ms" type="number" step="any" placeholder="latency warn ms (200)" aria-label="Latency threshold"><input name="loss_warn_pct" type="number" step="any" placeholder="loss warn % (20)" aria-label="Loss threshold">
+      <button class="primary">Add</button></form><div class="note" id="addmsg" role="status"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(p)){if(n.startsWith('aria-')||n.startsWith('data-'))e.setAttribute(n,v);else e[n]=v}k.flat().forEach(x=>e.append(x));return e};
+async function api(path,opts){const r=await fetch(path,opts);if(!r.ok){let m=r.statusText;try{const j=await r.json();m=typeof j.detail==='string'?j.detail:(j.detail||[]).map(d=>d.msg).join('; ')}catch{}throw new Error(m)}return r.status===204?null:r.json()}
+const J=(method,b)=>({method,headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+let sel=null;
+function spark(vals,w=120,h=26,cls='spark'){const v=vals.filter(x=>x!=null);const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox',`0 0 ${w} ${h}`);s.setAttribute('class',cls);s.setAttribute('role','img');s.setAttribute('aria-label','latency trend');
+ if(v.length<2){return s}const mx=Math.max(...v,1),mn=Math.min(...v);const pts=vals.map((x,i)=>x==null?null:[i/(vals.length-1)*w,h-2-((x-mn)/(mx-mn||1))*(h-4)]);
+ let d='',pen=false;pts.forEach(p=>{if(!p){pen=false;return}d+=(pen?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1);pen=true});
+ const pa=document.createElementNS('http://www.w3.org/2000/svg','path');pa.setAttribute('d',d);pa.setAttribute('fill','none');pa.setAttribute('stroke','var(--accent)');pa.setAttribute('stroke-width','1.5');s.append(pa);return s}
+function chart(rows){const w=800,h=190,box=$('chart');box.replaceChildren();if(!rows.length){box.append(el('div',{className:'empty',textContent:'No checks in this window yet.'}));return}
+ const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox',`0 0 ${w} ${h}`);s.setAttribute('class','big');s.setAttribute('preserveAspectRatio','none');s.setAttribute('role','img');s.setAttribute('aria-label','latency history chart');
+ const lat=rows.map(r=>r.ok?r.latency_ms:null),mx=Math.max(...lat.filter(x=>x!=null),1)*1.15;const X=i=>10+i/Math.max(rows.length-1,1)*(w-20),Y=v=>h-20-(v/mx)*(h-40);
+ const mk=(n,a)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',n);for(const k in a)e.setAttribute(k,a[k]);return e};
+ for(let i=0;i<=4;i++){const y=h-20-i/4*(h-40);s.append(mk('line',{x1:10,x2:w-10,y1:y,y2:y,stroke:'var(--line)'}));const t=mk('text',{x:12,y:y-3,fill:'var(--mute)','font-size':11});t.textContent=(mx*i/4).toFixed(1)+' ms';s.append(t)}
+ let d='',pen=false;lat.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1);pen=true});s.append(mk('path',{d,fill:'none',stroke:'var(--accent)','stroke-width':2}));
+ rows.forEach((r,i)=>{if(!r.ok)s.append(mk('rect',{x:X(i)-2,y:10,width:4,height:h-30,fill:'var(--down)',opacity:.35}))});box.append(s)}
+async function showDevice(d){sel=d.id;$('detail').hidden=false;$('dtitle').textContent=`${d.name} - latency history (red bars = failed checks)`;
+ const rows=await api(`/api/devices/${d.id}/history?minutes=${$('win').value}`);chart(rows);const s=d.stats_24h;
+ $('dstats').textContent=`24h: availability ${s.availability_pct??'n/a'}%, avg ${s.latency_avg_ms??'-'} ms, p95 ${s.latency_p95_ms??'-'} ms, jitter ${s.jitter_ms??'-'} ms (${s.checks} checks)`;
+ const lw=el('input',{type:'number',step:'any',value:d.latency_warn_ms,'aria-label':'Latency warn ms'}),lo=el('input',{type:'number',step:'any',value:d.loss_warn_pct,'aria-label':'Loss warn %'});
+ $('dctl').replaceChildren(el('span',{className:'note',textContent:'Alert thresholds:'}),lw,el('span',{className:'note',textContent:'ms'}),lo,el('span',{className:'note',textContent:'% loss'}),
+  el('button',{textContent:'Save',onclick:async()=>{try{await api('/api/devices/'+d.id,J('PATCH',{latency_warn_ms:+lw.value,loss_warn_pct:+lo.value}));load()}catch(e){alert(e.message)}}}),
+  el('button',{textContent:'Check now',onclick:async()=>{await api(`/api/devices/${d.id}/check`,{method:'POST'});load()}}),
+  el('button',{textContent:d.enabled?'Pause':'Resume',onclick:async()=>{await api('/api/devices/'+d.id,J('PATCH',{enabled:!d.enabled}));load()}}),
+  el('button',{textContent:'Delete',onclick:async()=>{if(confirm('Delete '+d.name+'?')){await api('/api/devices/'+d.id,{method:'DELETE'});sel=null;$('detail').hidden=true;load()}}}))}
+async function load(){
+ try{
+  const [h,devs,al,rep]=await Promise.all([api('/api/health'),api('/api/devices'),api('/api/alerts'),api('/api/report?minutes='+$('win').value)]);
+  $('scope').textContent=h.scope;$('last').textContent=h.last_run?('last round '+h.last_run.replace('T',' ').slice(11,19)+' UTC'):'';
+  const s=rep.summary;$('kpis').replaceChildren(...[['Devices',s.devices],['Up',s.up],['Degraded',s.degraded],['Down',s.down],['Availability',s.overall_availability_pct==null?'n/a':s.overall_availability_pct+'%'],['Open alerts',s.open_alerts]].map(([l,v])=>el('div',{className:'kpi'},el('b',{textContent:v}),el('span',{className:'note',textContent:l}))));
+  if(sel==null){const q=new URLSearchParams(location.search).get('device');if(q&&/^\d+$/.test(q))sel=+q}
+  const tb=$('devs');tb.replaceChildren();$('devmsg').replaceChildren();
+  if(!devs.length)$('devmsg').append(el('div',{className:'empty',textContent:'No devices yet. Add an authorised device below.'}));
+  const hists=await Promise.all(devs.map(d=>api(`/api/devices/${d.id}/history?minutes=${$('win').value}`)));
+  for(const [i,d] of devs.entries()){const hist=hists[i];
+   const l=d.last,tr=el('tr',{className:'row '+d.status+(d.id===sel?' sel':''),tabIndex:0},el('td',{},el('span',{className:'dot'}),d.status),el('td',{textContent:d.name}),el('td',{textContent:d.host}),el('td',{textContent:d.check_type+(d.port?':'+d.port:'')}),
+    el('td',{textContent:l&&l.ok&&l.latency_ms!=null?l.latency_ms+' ms':(l?(l.error||'no reply'):'-')}),el('td',{},spark(hist.map(r=>r.ok?r.latency_ms:null))),el('td',{textContent:d.stats_24h.availability_pct==null?'-':d.stats_24h.availability_pct+'%'}),el('td',{className:'note',textContent:d.category}));
+   tr.onclick=()=>{showDevice(d)};tr.onkeydown=e=>{if(e.key==='Enter')showDevice(d)};tb.append(tr);if(d.id===sel)showDevice(d)}
+  const box=$('alerts');box.replaceChildren();if(!al.length)box.append(el('div',{className:'empty',textContent:'No alerts.'}));
+  al.slice(0,25).forEach(a=>box.append(el('div',{className:'alert '+a.status},el('b',{textContent:a.kind+' - '+a.device}),el('div',{className:'note',textContent:a.status+' since '+a.opened_at.replace('T',' ').slice(0,19)}),el('div',{textContent:a.detail}))));
+  $('rep').href='/api/report.md?minutes='+$('win').value;
+ }catch(e){$('devmsg').replaceChildren(el('div',{className:'err',role:'alert',textContent:'Error: '+e.message}))}}
+$('run').onclick=async()=>{$('run').disabled=true;try{await api('/api/check-all',{method:'POST'})}catch(e){alert(e.message)}$('run').disabled=false;load()};
+$('win').onchange=load;
+$('addf').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),b={};for(const[k,v]of f.entries())if(v!=='')b[k]=['port','latency_warn_ms','loss_warn_pct'].includes(k)?+v:v;
+ try{await api('/api/devices',J('POST',b));e.target.reset();$('addmsg').textContent='Added.';await api('/api/check-all',{method:'POST'});load()}catch(x){$('addmsg').textContent='Error: '+x.message}};
+(async()=>{(await api('/api/categories')).forEach(c=>$('cat').append(el('option',{value:c,textContent:c})));$('cat').value='other';await load();setInterval(load,15000)})();
+</script>
+</body>
+</html>
